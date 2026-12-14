@@ -13,6 +13,7 @@ Run with: streamlit run app.py
 import base64
 import json
 import os
+import re
 
 import streamlit as st
 from dotenv import load_dotenv
@@ -27,14 +28,24 @@ LLM_MODEL = os.getenv("LLM_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
 IMAGE_BASE_URL = os.getenv("IMAGE_BASE_URL", "")  # leave empty to skip picture generation
 IMAGE_MODEL = os.getenv("IMAGE_MODEL", "black-forest-labs/FLUX.2-klein-4B")
 
+# Sample photo for the demo choice.
+DEMO_PHOTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "images", "demo-fridge.jpg")
+DEMO_CHOICE = "Use the demo photo"
+UPLOAD_CHOICE = "Upload my own photo"
+
 
 def get_client(base_url: str) -> OpenAI:
     return OpenAI(base_url=base_url, api_key=API_KEY or "missing-key")
 
 
 def extract_json(text: str):
-    """Pull the first JSON array or object out of a model reply."""
-    for open_ch, close_ch in (("[", "]"), ("{", "}")):
+    """Pull the first JSON object or array out of a model reply.
+
+    Reasoning models may write their thinking first, inside <think> tags.
+    That part is removed before the JSON is read.
+    """
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    for open_ch, close_ch in (("{", "}"), ("[", "]")):
         start, end = text.find(open_ch), text.rfind(close_ch)
         if start != -1 and end > start:
             try:
@@ -69,8 +80,8 @@ def list_ingredients(image_bytes: bytes, mime: str) -> list[str]:
     return [str(item).strip() for item in items if str(item).strip()]
 
 
-def write_recipe(ingredients: list[str]) -> dict:
-    """Ask the LLM for one recipe as JSON: title, ingredients, steps, image_prompt."""
+def write_recipe(ingredients: list[str]) -> tuple[dict, str]:
+    """Ask the LLM for one recipe as JSON. Returns (recipe, raw reply)."""
     prompt = (
         "Create one simple, healthy recipe that mainly uses these ingredients: "
         f"{', '.join(ingredients)}. You may assume basic pantry items (salt, oil, pepper). "
@@ -82,11 +93,12 @@ def write_recipe(ingredients: list[str]) -> dict:
     response = get_client(API_BASE).chat.completions.create(
         model=LLM_MODEL,
         temperature=0.7,
-        max_tokens=1200,
+        max_tokens=4000,
         messages=[{"role": "user", "content": prompt}],
     )
-    recipe = extract_json(response.choices[0].message.content or "")
-    return recipe if isinstance(recipe, dict) else {}
+    raw = response.choices[0].message.content or ""
+    recipe = extract_json(raw)
+    return (recipe if isinstance(recipe, dict) else {}), raw
 
 
 def draw_dish(image_prompt: str):
@@ -109,26 +121,59 @@ def get_api_key() -> str:
         return ""
 
 
+def show_recipe(ingredients: list[str]):
+    """Show the ingredients found, then write and show the recipe."""
+    st.markdown("**Ingredients I found:** " + ", ".join(ingredients))
+    with st.spinner("Writing your recipe..."):
+        recipe, raw = write_recipe(ingredients)
+    if not recipe:
+        st.error("The recipe could not be read. Here is the model's reply:")
+        st.code(raw or "(empty reply)")
+        return
+    st.header(recipe.get("title", "Your recipe"))
+    st.subheader("You need")
+    for item in recipe.get("ingredients", []):
+        st.markdown(f"- {item}")
+    st.subheader("Steps")
+    for i, step in enumerate(recipe.get("steps", []), start=1):
+        st.markdown(f"{i}. {step}")
+    if IMAGE_BASE_URL:
+        with st.spinner("Drawing the dish..."):
+            picture = draw_dish(recipe.get("image_prompt", recipe.get("title", "a healthy dish")))
+        if picture:
+            st.image(picture, caption="Your dish", use_container_width=True)
+
+
 st.set_page_config(page_title="Fridge to Recipe", page_icon="🥗")
 st.title("Fridge to Recipe")
-st.write("Upload a photo of your fridge. Get a recipe and a picture of the dish.")
+st.write("Choose a fridge photo. Get a recipe and a picture of the dish.")
 
 API_KEY = get_api_key()
 
-photo = st.file_uploader("Fridge photo", type=["jpg", "jpeg", "png"])
-if photo is not None:
-    st.image(photo, caption="Your fridge", use_container_width=True)
+choice = st.radio("Which photo?", [DEMO_CHOICE, UPLOAD_CHOICE], horizontal=True)
+
+photo_bytes, photo_mime, photo_caption = None, "image/jpeg", ""
+if choice == DEMO_CHOICE:
+    with open(DEMO_PHOTO, "rb") as f:
+        photo_bytes = f.read()
+    photo_caption = "Demo fridge"
+else:
+    photo = st.file_uploader("Fridge photo", type=["jpg", "jpeg", "png"])
+    if photo is not None:
+        photo_bytes, photo_mime, photo_caption = photo.getvalue(), photo.type or "image/jpeg", "Your fridge"
+
+if photo_bytes is not None:
+    st.image(photo_bytes, caption=photo_caption, use_container_width=True)
 
 if st.button("Make my recipe", type="primary"):
-    if photo is None:
-        st.warning("Please upload a photo first.")
+    if photo_bytes is None:
+        st.warning("Please upload a photo first, or choose the demo photo.")
     elif not API_KEY:
         st.error("Missing NVIDIA_API_KEY. Add it to your .env file or Streamlit secrets.")
     else:
-        mime = photo.type or "image/jpeg"
         try:
             with st.spinner("Looking at your fridge..."):
-                ingredients = list_ingredients(photo.getvalue(), mime)
+                ingredients = list_ingredients(photo_bytes, photo_mime)
         except NotFoundError:
             st.error(f"The vision model '{VLM_MODEL}' was not found on this API.")
             try:
@@ -140,21 +185,4 @@ if st.button("Make my recipe", type="primary"):
         if not ingredients:
             st.error("I could not find any food in this photo. Try a clearer picture.")
         else:
-            st.markdown("**Ingredients I found:** " + ", ".join(ingredients))
-            with st.spinner("Writing your recipe..."):
-                recipe = write_recipe(ingredients)
-            if not recipe:
-                st.error("The recipe could not be read. Please try again.")
-            else:
-                st.header(recipe.get("title", "Your recipe"))
-                st.subheader("You need")
-                for item in recipe.get("ingredients", []):
-                    st.markdown(f"- {item}")
-                st.subheader("Steps")
-                for i, step in enumerate(recipe.get("steps", []), start=1):
-                    st.markdown(f"{i}. {step}")
-                if IMAGE_BASE_URL:
-                    with st.spinner("Drawing the dish..."):
-                        picture = draw_dish(recipe.get("image_prompt", recipe.get("title", "a healthy dish")))
-                    if picture:
-                        st.image(picture, caption="Your dish", use_container_width=True)
+            show_recipe(ingredients)
