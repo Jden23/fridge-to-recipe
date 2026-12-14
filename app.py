@@ -92,7 +92,7 @@ def write_recipe(ingredients: list[str]) -> tuple[dict, str]:
     )
     response = get_client(API_BASE).chat.completions.create(
         model=LLM_MODEL,
-        temperature=0.7,
+        temperature=0.5,
         max_tokens=8000,
         messages=[{"role": "user", "content": prompt}],
     )
