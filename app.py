@@ -50,7 +50,7 @@ def list_ingredients(image_bytes: bytes, mime: str) -> list[str]:
     response = get_client(API_BASE).chat.completions.create(
         model=VLM_MODEL,
         temperature=0,
-        max_tokens=300,
+        max_tokens=2000,
         messages=[{
             "role": "user",
             "content": [
