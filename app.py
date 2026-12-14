@@ -16,7 +16,7 @@ import os
 
 import streamlit as st
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import NotFoundError, OpenAI
 
 load_dotenv()
 
@@ -126,8 +126,17 @@ if st.button("Make my recipe", type="primary"):
         st.error("Missing NVIDIA_API_KEY. Add it to your .env file or Streamlit secrets.")
     else:
         mime = photo.type or "image/jpeg"
-        with st.spinner("Looking at your fridge..."):
-            ingredients = list_ingredients(photo.getvalue(), mime)
+        try:
+            with st.spinner("Looking at your fridge..."):
+                ingredients = list_ingredients(photo.getvalue(), mime)
+        except NotFoundError:
+            st.error(f"The vision model '{VLM_MODEL}' was not found on this API.")
+            try:
+                names = [m.id for m in get_client(API_BASE).models.list().data]
+                st.info("Models this API key can use:\n\n" + "\n".join(f"- {n}" for n in names[:50]))
+            except Exception:
+                st.info("Could not list models. Check NVIDIA_BASE_URL and NVIDIA_API_KEY.")
+            st.stop()
         if not ingredients:
             st.error("I could not find any food in this photo. Try a clearer picture.")
         else:
