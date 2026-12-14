@@ -8,7 +8,7 @@ Take a photo of what is in your fridge. The app lists the food it sees, writes a
 2. **Language model** writes one recipe as structured JSON (title, ingredients, steps, and an image prompt).
 3. **Image model** (optional) draws the dish from the image prompt.
 
-Built with the NVIDIA hosted API, OpenAI-compatible clients, and Gradio.
+Built with the NVIDIA hosted API, OpenAI-compatible clients, and Streamlit.
 
 ## Run it
 
@@ -19,10 +19,10 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env             # then put your real API key in .env
-python app.py
+streamlit run app.py
 ```
 
-Open the link shown in the terminal (usually http://127.0.0.1:7860).
+Open the link shown in the terminal (usually http://localhost:8501).
 
 ## Settings
 
