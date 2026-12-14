@@ -84,7 +84,7 @@ def write_recipe(ingredients: list[str]) -> tuple[dict, str]:
     """Ask the LLM for one recipe as JSON. Returns (recipe, raw reply)."""
     prompt = (
         "Create one simple, healthy recipe that mainly uses these ingredients: "
-        f"{', '.join(ingredients)}. You may assume basic pantry items (salt, oil, pepper). "
+        f"{', '.join(ingredients[:20])}. You may assume basic pantry items (salt, oil, pepper). "
         "Reply with JSON only, using these keys: "
         '"title" (string), "ingredients" (list of strings with amounts), '
         '"steps" (list of short strings), "image_prompt" (one line describing the finished dish '
@@ -93,7 +93,7 @@ def write_recipe(ingredients: list[str]) -> tuple[dict, str]:
     response = get_client(API_BASE).chat.completions.create(
         model=LLM_MODEL,
         temperature=0.7,
-        max_tokens=4000,
+        max_tokens=8000,
         messages=[{"role": "user", "content": prompt}],
     )
     raw = response.choices[0].message.content or ""
